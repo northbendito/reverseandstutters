@@ -3,7 +3,10 @@
 #include <JuceHeader.h>
 #include "PluginProcessor.h"
 
-class ReverseAndStuttersAudioProcessorEditor : public juce::AudioProcessorEditor
+class ReverseAndStuttersAudioProcessorEditor : public juce::AudioProcessorEditor,
+                                               public juce::FileDragAndDropTarget,
+                                               public juce::DragAndDropContainer,
+                                               private juce::Timer
 {
 public:
     explicit ReverseAndStuttersAudioProcessorEditor (ReverseAndStuttersAudioProcessor&);
@@ -11,8 +14,13 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    void mouseDrag (const juce::MouseEvent& event) override;
+
+    bool isInterestedInFileDrag (const juce::StringArray& files) override;
+    void filesDropped (const juce::StringArray& files, int x, int y) override;
 
 private:
+    void timerCallback() override;
     void initKnob (juce::Slider& slider, juce::Label& label, const juce::String& text, const juce::String& suffix);
 
     ReverseAndStuttersAudioProcessor& audioProcessor;
