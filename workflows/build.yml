@@ -1,0 +1,32 @@
+name: Build VST3
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Configure CMake
+        run: cmake -B build -G "Visual Studio 18 2026" -A x64
+
+      - name: Build VST3
+        run: cmake --build build --config Release
+
+      - name: Find generated VST3
+        shell: pwsh
+        run: |
+          Get-ChildItem -Path build -Recurse -Filter "*.vst3" | Select-Object -ExpandProperty FullName
+
+      - name: Upload VST3 artifact
+        uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: ReverseAndStutters-VST3-Windows
+          path: build/**/*.vst3
