@@ -17,8 +17,19 @@ ReverseAndStuttersAudioProcessorEditor::ReverseAndStuttersAudioProcessorEditor (
     bpmSlider.setTextValueSuffix (" BPM");
     addAndMakeVisible (bpmSlider);
 
+    captureButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xfff7e359));
+    captureButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xff141518));
+    captureButton.onClick = [this] { audioProcessor.triggerCapture(); };
     addAndMakeVisible (captureButton);
+
+    previewButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff1c1e24));
+    previewButton.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
+    previewButton.onClick = [this] { audioProcessor.togglePreview(); };
     addAndMakeVisible (previewButton);
+
+    dragButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff1c1e24));
+    dragButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xfff7e359));
+    dragButton.setInterceptsMouseClicks (false, false);
     addAndMakeVisible (dragButton);
 
     rateBox.addItemList ({ "1/4", "1/8", "1/16", "1/32" }, 1);
@@ -65,10 +76,24 @@ ReverseAndStuttersAudioProcessorEditor::ReverseAndStuttersAudioProcessorEditor (
     lowCutAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (audioProcessor.apvts, "outputLowCut", lowCutButton);
     swellAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (audioProcessor.apvts, "outputSwell", swellSlider);
     outputAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (audioProcessor.apvts, "outputGainDb", outputSlider);
+
+    startTimerHz (24);
 }
 
 ReverseAndStuttersAudioProcessorEditor::~ReverseAndStuttersAudioProcessorEditor()
 {
+    stopTimer();
+}
+
+void ReverseAndStuttersAudioProcessorEditor::timerCallback()
+{
+    if (audioProcessor.isCapturingAudio())
+        captureButton.setButtonText ("STOP CAPTURE");
+    else
+        captureButton.setButtonText ("CAPTURE");
+
+    previewButton.setButtonText (audioProcessor.isPreviewingAudio() ? "STOP PREVIEW" : "PREVIEW");
+    repaint (18, 74, getWidth() - 36, 145);
 }
 
 void ReverseAndStuttersAudioProcessorEditor::initKnob (juce::Slider& slider, juce::Label& label, const juce::String& text, const juce::String& suffix)
@@ -81,6 +106,33 @@ void ReverseAndStuttersAudioProcessorEditor::initKnob (juce::Slider& slider, juc
     label.setText (text, juce::dontSendNotification);
     label.setJustificationType (juce::Justification::centred);
     addAndMakeVisible (label);
+}
+
+bool ReverseAndStuttersAudioProcessorEditor::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    for (const auto& f : files)
+        if (f.endsWithIgnoreCase (".wav") || f.endsWithIgnoreCase (".mp3") || f.endsWithIgnoreCase (".aiff") || f.endsWithIgnoreCase (".flac"))
+            return true;
+    return false;
+}
+
+void ReverseAndStuttersAudioProcessorEditor::filesDropped (const juce::StringArray& files, int, int)
+{
+    if (! files.isEmpty())
+    {
+        audioProcessor.loadAudioFile (juce::File (files[0]));
+        repaint();
+    }
+}
+
+void ReverseAndStuttersAudioProcessorEditor::mouseDrag (const juce::MouseEvent& event)
+{
+    if (dragButton.getBounds().contains (event.getMouseDownPosition()) && audioProcessor.hasCapturedAudio())
+    {
+        auto exported = audioProcessor.exportProcessedAudioToTempFile();
+        if (exported.existsAsFile())
+            performExternalDragDropOfFiles ({ exported.getFullPathName() }, false);
+    }
 }
 
 void ReverseAndStuttersAudioProcessorEditor::paint (juce::Graphics& g)
@@ -104,10 +156,34 @@ void ReverseAndStuttersAudioProcessorEditor::paint (juce::Graphics& g)
     g.drawText ("COLOR", 32, 454, 120, 20, juce::Justification::centredLeft);
     g.drawText ("OUTPUT", 406, 454, 120, 20, juce::Justification::centredLeft);
 
-    g.setColour (juce::Colour (0xfff7e359));
-    g.drawEllipse (static_cast<float> (getWidth()) * 0.5f - 32.0f, 114.0f, 64.0f, 64.0f, 3.0f);
-    g.drawText ("Pulsa CAPTURE y reproduce el sonido, o arrastra aqui un audio",
-                40, 188, getWidth() - 80, 20, juce::Justification::centred);
+    // Estado en la esquina superior izquierda de la pantalla oscura
+    juce::String statusText = "NO CAPTURE";
+    juce::Colour statusCol = juce::Colour (0xff9aa4b2);
+    if (audioProcessor.isCapturingAudio())
+    {
+        statusText = "CAPTURING...";
+        statusCol = juce::Colours::red;
+    }
+    else if (audioProcessor.hasCapturedAudio())
+    {
+        statusText = audioProcessor.isPreviewingAudio() ? "PLAYING CAPTURE" : "CAPTURED READY";
+        statusCol = juce::Colour (0xfff7e359);
+    }
+
+    g.setColour (statusCol);
+    g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+    g.drawText (statusText, 34, 84, 180, 18, juce::Justification::centredLeft);
+
+    // Aro central reactivo al nivel de entrada
+    const float lvl = juce::jlimit (0.0f, 1.0f, audioProcessor.getInputLevel() * 2.5f);
+    const float radius = 32.0f + lvl * 14.0f;
+    g.setColour (audioProcessor.isCapturingAudio() ? juce::Colours::red : juce::Colour (0xfff7e359));
+    g.drawEllipse (static_cast<float> (getWidth()) * 0.5f - radius, 142.0f - radius, radius * 2.0f, radius * 2.0f, 3.0f + lvl * 2.0f);
+
+    g.setColour (juce::Colours::lightgrey);
+    g.setFont (juce::FontOptions (12.0f));
+    g.drawText ("Pulsa CAPTURE y reproduce la voz, o arrastra aqui un audio",
+                40, 190, getWidth() - 80, 20, juce::Justification::centred);
 }
 
 void ReverseAndStuttersAudioProcessorEditor::resized()
